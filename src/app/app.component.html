@@ -19,6 +19,66 @@
     </div>
   </section>
 
+  <section class="panel summary-panel" aria-labelledby="summary-title">
+    <div class="summary-heading">
+      <div>
+        <h2 id="summary-title">Resumo geral das locações</h2>
+        <p class="muted">Todas as datas alugadas e situação dos pagamentos</p>
+      </div>
+      <strong class="summary-count">{{ allBookings.length }} reserva{{ allBookings.length === 1 ? '' : 's' }}</strong>
+    </div>
+
+    <div class="summary-totals" aria-label="Totais gerais">
+      <div>
+        <span>Total recebido</span>
+        <strong class="received">{{ formatMoney(overallReceived) }}</strong>
+      </div>
+      <div>
+        <span>Saldo a receber</span>
+        <strong class="pending">{{ formatMoney(overallPending) }}</strong>
+      </div>
+    </div>
+
+    @if (allBookings.length === 0) {
+      <p class="empty">Nenhuma locação cadastrada.</p>
+    } @else {
+      <div class="summary-table" role="table" aria-label="Todas as locações">
+        <div class="summary-table-head" role="row">
+          <span role="columnheader">Data</span>
+          <span role="columnheader">Morador</span>
+          <span role="columnheader">Valor</span>
+          <span role="columnheader">Recebido</span>
+          <span role="columnheader">Pendente</span>
+          <span role="columnheader">Pagamento</span>
+        </div>
+        @for (booking of allBookings; track booking.date) {
+          <button type="button" class="summary-row" role="row" (click)="editBooking(booking)">
+            <span role="cell" class="summary-date">{{ formatDisplayDate(booking.date) }}</span>
+            <span role="cell" class="summary-name">
+              <strong>{{ booking.name }}</strong>
+              @if (booking.phone) {
+                <small>{{ booking.phone }}</small>
+              }
+            </span>
+            <span role="cell">{{ formatMoney(booking.value) }}</span>
+            <span role="cell" class="received">{{ formatMoney((booking.value * booking.payment) / 100) }}</span>
+            <span role="cell" class="pending">{{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}</span>
+            <span role="cell">
+              <span
+                class="pill"
+                [class.paid]="booking.payment === 100"
+                [class.partial]="booking.payment === 50"
+                [class.none]="booking.payment === 0"
+              >
+                {{ statusLabel(booking) }}
+              </span>
+            </span>
+          </button>
+        }
+      </div>
+    }
+  </section>
+
   <div class="layout">
     <section class="panel" aria-labelledby="calendar-title">
       <div class="head">

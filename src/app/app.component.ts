@@ -58,6 +58,24 @@ export class App {
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  get allBookings(): Booking[] {
+    return [...this.bookings].sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  get overallReceived(): number {
+    return this.bookings.reduce(
+      (total, booking) => total + (booking.value * booking.payment) / 100,
+      0,
+    );
+  }
+
+  get overallPending(): number {
+    return this.bookings.reduce(
+      (total, booking) => total + (booking.value * (100 - booking.payment)) / 100,
+      0,
+    );
+  }
+
   get receivedTotal(): number {
     return this.monthlyBookings.reduce(
       (total, booking) => total + (booking.value * booking.payment) / 100,
@@ -115,6 +133,19 @@ export class App {
     this.phone = booking?.phone ?? '';
     this.value = booking ? String(booking.value) : '';
     this.payment = String(booking?.payment ?? 0);
+    this.clearNotice();
+  }
+
+  editBooking(booking: Booking): void {
+    const [year, month] = booking.date.split('-').map(Number);
+    this.year = year;
+    this.month = month - 1;
+    this.formDate = booking.date;
+    this.editingDate = booking.date;
+    this.name = booking.name;
+    this.phone = booking.phone;
+    this.value = String(booking.value);
+    this.payment = String(booking.payment);
     this.clearNotice();
   }
 
