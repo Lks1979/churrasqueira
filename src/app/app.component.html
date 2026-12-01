@@ -1,8 +1,90 @@
+@if (!sessionReady()) {
+  <main class="auth-shell" aria-live="polite" aria-busy="true">
+    <section class="auth-card auth-status">
+      <span class="auth-spinner" aria-hidden="true"></span>
+      <p>{{ authLoadingMessage() }}</p>
+    </section>
+  </main>
+} @else if (!isAuthenticated()) {
+  <main class="auth-shell">
+    <section class="auth-card" aria-labelledby="login-title">
+      <div class="auth-brand" aria-hidden="true">🍖</div>
+      <h1 id="login-title">Controle da Churrasqueira</h1>
+      <p class="auth-subtitle">Entre com seu e-mail e senha para acessar as reservas.</p>
+
+      <form class="auth-form" (ngSubmit)="login($event)">
+        <label for="login-email">E-mail</label>
+        <input
+          id="login-email"
+          name="email"
+          type="email"
+          autocomplete="username"
+          required
+          placeholder="voce@exemplo.com"
+          [(ngModel)]="email"
+          [disabled]="authLoading()"
+        >
+
+        <label for="login-password">Senha</label>
+        <input
+          id="login-password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          required
+          placeholder="Sua senha"
+          [(ngModel)]="password"
+          [disabled]="authLoading()"
+        >
+
+        @if (authError()) {
+          <p class="auth-error" role="alert">{{ authError() }}</p>
+        }
+
+        <button class="auth-submit" type="submit" [disabled]="authLoading()">
+          @if (authLoading()) {
+            <span class="auth-spinner small" aria-hidden="true"></span>
+            {{ authLoadingMessage() }}
+          } @else {
+            Entrar
+          }
+        </button>
+      </form>
+    </section>
+  </main>
+} @else {
 <main class="wrap">
-  <header>
-    <h1>🍖 Controle da Churrasqueira</h1>
-    <p class="sub">Agenda de locações e acompanhamento de pagamentos</p>
+  <header class="app-header">
+    <div>
+      <h1>🍖 Controle da Churrasqueira</h1>
+      <p class="sub">Agenda de locações e acompanhamento de pagamentos</p>
+    </div>
+    <button type="button" class="logout-button" (click)="logout()" [disabled]="authLoading()">
+      @if (authLoading()) {
+        <span class="auth-spinner small" aria-hidden="true"></span>
+        {{ authLoadingMessage() }}
+      } @else {
+        Sair
+      }
+    </button>
   </header>
+
+  @if (authError()) {
+    <p class="auth-error auth-error-banner" role="alert">{{ authError() }}</p>
+  }
+
+  @if (bookingLoading() && bookings.length === 0) {
+    <section class="panel cloud-loading cloud-loading-panel" role="status" aria-live="polite">
+      <span class="auth-spinner" aria-hidden="true"></span>
+      <span>{{ bookingLoadingMessage() }}</span>
+    </section>
+  } @else {
+  @if (bookingLoading()) {
+    <p class="cloud-loading" role="status" aria-live="polite">
+      <span class="auth-spinner small" aria-hidden="true"></span>
+      {{ bookingLoadingMessage() }}
+    </p>
+  }
 
   <section class="stats" aria-label="Resumo das reservas do mês">
     <div class="stat">
@@ -52,7 +134,7 @@
           <span role="columnheader">Pagamento</span>
         </div>
         @for (booking of allBookings; track booking.date) {
-          <button type="button" class="summary-row" role="row" (click)="editBooking(booking)">
+          <button type="button" class="summary-row" role="row" (click)="editBooking(booking)" [disabled]="bookingLoading()">
             <span role="cell" class="summary-date">{{ formatDisplayDate(booking.date) }}</span>
             <span role="cell" class="summary-name">
               <strong>{{ booking.name }}</strong>
@@ -84,11 +166,11 @@
       <div class="head">
         <h2 id="calendar-title">Calendário</h2>
         <div class="month-nav">
-          <button type="button" class="nav-button" aria-label="Mês anterior" (click)="changeMonth(-1)">
+          <button type="button" class="nav-button" aria-label="Mês anterior" (click)="changeMonth(-1)" [disabled]="bookingLoading()">
             ◀
           </button>
           <span class="month-label">{{ monthLabel }}</span>
-          <button type="button" class="nav-button" aria-label="Próximo mês" (click)="changeMonth(1)">
+          <button type="button" class="nav-button" aria-label="Próximo mês" (click)="changeMonth(1)" [disabled]="bookingLoading()">
             ▶
           </button>
         </div>
@@ -114,6 +196,7 @@
               [attr.aria-label]="'Dia ' + day + (bookingForDay(day) ? ', reservado' : ', disponível')"
               [title]="bookingForDay(day)?.name ? 'Reservado: ' + bookingForDay(day)?.name : 'Disponível'"
               (click)="selectDate(day)"
+              [disabled]="bookingLoading()"
             >
               {{ day }}
             </button>
@@ -146,7 +229,7 @@
               Total: {{ formatMoney(booking.value) }} · Pendente:
               {{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}
             </p>
-            <button type="button" class="edit-button" (click)="selectDate(+booking.date.slice(-2))">
+            <button type="button" class="edit-button" (click)="selectDate(+booking.date.slice(-2))" [disabled]="bookingLoading()">
               Editar
             </button>
           </article>
@@ -158,7 +241,7 @@
       <h2 id="form-title">{{ editingDate ? 'Editar reserva' : 'Nova reserva' }}</h2>
       <form (ngSubmit)="saveBooking($event)">
         <label for="date">Data da locação</label>
-        <input id="date" name="date" type="date" required [(ngModel)]="formDate">
+        <input id="date" name="date" type="date" required [(ngModel)]="formDate" [disabled]="bookingLoading()">
 
         <label for="name">Nome do morador</label>
         <input
@@ -168,6 +251,7 @@
           required
           placeholder="Nome completo"
           [(ngModel)]="name"
+          [disabled]="bookingLoading()"
         >
 
         <label for="phone">Telefone / WhatsApp</label>
@@ -178,6 +262,7 @@
           maxlength="30"
           placeholder="(11) 99999-9999"
           [(ngModel)]="phone"
+          [disabled]="bookingLoading()"
         >
 
         <label for="value">Valor total da locação (R$)</label>
@@ -190,10 +275,11 @@
           required
           placeholder="Ex.: 200,00"
           [(ngModel)]="value"
+          [disabled]="bookingLoading()"
         >
 
         <label for="payment">Pagamento recebido</label>
-        <select id="payment" name="payment" [(ngModel)]="payment">
+        <select id="payment" name="payment" [(ngModel)]="payment" [disabled]="bookingLoading()">
           <option value="0">Não pagou</option>
           <option value="50">Pagou 50%</option>
           <option value="100">Pagou 100%</option>
@@ -205,10 +291,17 @@
         </p>
 
         <div class="actions">
-          <button type="submit">Salvar reserva</button>
-          <button type="button" class="secondary" (click)="clearForm()">Limpar</button>
+          <button type="submit" [disabled]="bookingLoading()">
+            @if (bookingLoading()) {
+              <span class="auth-spinner small" aria-hidden="true"></span>
+              Aguarde...
+            } @else {
+              Salvar reserva
+            }
+          </button>
+          <button type="button" class="secondary" (click)="clearForm()" [disabled]="bookingLoading()">Limpar</button>
           @if (editingDate) {
-            <button type="button" class="danger" (click)="deleteBooking()">Excluir reserva</button>
+            <button type="button" class="danger" (click)="deleteBooking()" [disabled]="bookingLoading()">Excluir reserva</button>
           }
         </div>
 
@@ -218,9 +311,11 @@
       </form>
 
       <p class="muted storage-note">
-        Os dados ficam salvos somente neste navegador. Para uso compartilhado entre celulares e
-        computadores, será necessária uma versão com banco de dados e login.
+        As reservas ficam armazenadas na nuvem no Supabase e vinculadas à sua conta. Seus dados
+        antigos do navegador permanecem preservados e não são importados automaticamente.
       </p>
     </section>
   </div>
+  }
 </main>
+}

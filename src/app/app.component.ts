@@ -1,9 +1,11 @@
-import { Component } from '@angular/core';
+import { Component, OnDestroy, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { supabase } from './supabase.service';
 
 type PaymentPercentage = 0 | 50 | 100;
 
 interface Booking {
+  id: string;
   date: string;
   name: string;
   phone: string;
@@ -11,20 +13,37 @@ interface Booking {
   payment: PaymentPercentage;
 }
 
+const BOOKINGS_TABLE = 'locacoes_churrasqueira';
+const BOOKING_COLUMNS =
+  'id, user_id, morador, telefone, data_locacao, valor_total, valor_recebido';
+
 @Component({
   selector: 'app-root',
   imports: [FormsModule],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
-export class App {
-  private readonly storageKey = 'locacoes_churrasqueira_v1';
+export class App implements OnInit, OnDestroy {
   private readonly today = new Date();
+  private currentUserId: string | null = null;
+  private bookingLoadVersion = 0;
+  private authSubscription: ReturnType<typeof supabase.auth.onAuthStateChange>['data']['subscription'] | null =
+    null;
 
-  bookings = this.loadBookings();
+  bookings: Booking[] = [];
+  isAuthenticated = signal(false);
+  authLoading = signal(true);
+  sessionReady = signal(false);
+  authLoadingMessage = signal('Verificando sua sessão...');
+  authError = signal('');
+  bookingLoading = signal(false);
+  bookingLoadingMessage = signal('');
+  email = '';
+  password = '';
   year = this.today.getFullYear();
   month = this.today.getMonth();
   editingDate: string | null = null;
+  editingId: string | null = null;
   formDate = this.formatDate(this.today.getFullYear(), this.today.getMonth(), this.today.getDate());
   name = '';
   phone = '';
@@ -34,6 +53,78 @@ export class App {
   noticeType: 'error' | 'success' = 'error';
 
   readonly weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+  ngOnInit(): void {
+    this.authSubscription = supabase.auth.onAuthStateChange((_event, session) => {
+      this.handleAuthSession(session);
+    }).data.subscription;
+
+    void this.restoreSession();
+  }
+
+  ngOnDestroy(): void {
+    this.authSubscription?.unsubscribe();
+  }
+
+  async login(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+
+    const email = this.email.trim();
+    if (!email || !this.password) {
+      this.authError.set('Informe seu e-mail e sua senha.');
+      return;
+    }
+
+    this.authLoading.set(true);
+    this.authLoadingMessage.set('Entrando...');
+    this.authError.set('');
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password: this.password,
+      });
+
+      if (error) {
+        this.authError.set(
+          error.message === 'Invalid login credentials'
+            ? 'E-mail ou senha incorretos.'
+            : error.message,
+        );
+        return;
+      }
+
+      if (data.session) {
+        this.handleAuthSession(data.session);
+      }
+    } catch (error: unknown) {
+      this.authError.set(this.getErrorMessage(error, 'Não foi possível entrar. Tente novamente.'));
+    } finally {
+      this.authLoading.set(false);
+      this.authLoadingMessage.set('');
+    }
+  }
+
+  async logout(): Promise<void> {
+    this.authLoading.set(true);
+    this.authLoadingMessage.set('Saindo...');
+    this.authError.set('');
+
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        throw error;
+      }
+
+      this.handleAuthSession(null);
+      this.password = '';
+    } catch (error: unknown) {
+      this.authError.set(this.getErrorMessage(error, 'Não foi possível sair. Tente novamente.'));
+    } finally {
+      this.authLoading.set(false);
+      this.authLoadingMessage.set('');
+    }
+  }
 
   get calendarDays(): (number | null)[] {
     const firstWeekday = new Date(this.year, this.month, 1).getDay();
@@ -129,6 +220,7 @@ export class App {
 
     this.formDate = date;
     this.editingDate = booking?.date ?? null;
+    this.editingId = booking?.id ?? null;
     this.name = booking?.name ?? '';
     this.phone = booking?.phone ?? '';
     this.value = booking ? String(booking.value) : '';
@@ -142,6 +234,7 @@ export class App {
     this.month = month - 1;
     this.formDate = booking.date;
     this.editingDate = booking.date;
+    this.editingId = booking.id;
     this.name = booking.name;
     this.phone = booking.phone;
     this.value = String(booking.value);
@@ -151,6 +244,7 @@ export class App {
 
   resetForm(): void {
     this.editingDate = null;
+    this.editingId = null;
     this.formDate = this.formatDate(this.year, this.month, 1);
     this.name = '';
     this.phone = '';
@@ -163,13 +257,18 @@ export class App {
     this.resetForm();
   }
 
-  saveBooking(event: SubmitEvent): void {
+  async saveBooking(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (this.bookingLoading()) {
+      return;
+    }
 
     const date = this.formDate;
     const name = this.name.trim();
+    const phone = this.phone.trim();
     const value = Number(this.value);
     const payment = Number(this.payment);
+    const editingId = this.editingId;
 
     if (!date || !name || !Number.isFinite(value) || value <= 0) {
       this.showNotice('Preencha data, nome e valor válido.');
@@ -184,52 +283,168 @@ export class App {
       return;
     }
 
-    if (this.bookings.some((booking) => booking.date === date && booking.date !== this.editingDate)) {
+    const userId = this.currentUserId;
+    if (!userId) {
+      this.showNotice('Sua sessão expirou. Entre novamente para salvar a reserva.');
+      return;
+    }
+
+    if (
+      this.bookings.some(
+        (booking) => booking.date === date && booking.id !== editingId,
+      )
+    ) {
       this.showNotice('Este dia já está reservado. Selecione outra data.');
       return;
     }
 
-    const updatedBookings = this.bookings.filter(
-      (booking) => booking.date !== this.editingDate,
+    this.bookingLoading.set(true);
+    this.bookingLoadingMessage.set(
+      editingId ? 'Atualizando reserva...' : 'Salvando reserva...',
     );
-    updatedBookings.push({
-      date,
-      name,
-      phone: this.phone.trim(),
-      value,
-      payment: paymentPercentage,
-    });
+    this.clearNotice();
 
-    if (!this.persistBookings(updatedBookings)) {
-      this.showNotice('Não foi possível salvar a reserva neste navegador.');
-      return;
+    try {
+      if ((await this.getAuthenticatedUserId()) !== userId || this.currentUserId !== userId) {
+        return;
+      }
+
+      const { data: sameDateBookings, error: dateCheckError } = await supabase
+        .from(BOOKINGS_TABLE)
+        .select('id')
+        .eq('user_id', userId)
+        .eq('data_locacao', date);
+
+      if (dateCheckError) {
+        throw dateCheckError;
+      }
+
+      if (sameDateBookings?.some((booking) => booking.id !== editingId)) {
+        this.showNotice('Este dia já está reservado. Selecione outra data.');
+        return;
+      }
+
+      const bookingData = {
+        user_id: userId,
+        morador: name,
+        telefone: phone,
+        data_locacao: date,
+        valor_total: value,
+        valor_recebido: this.receivedAmount(value, paymentPercentage),
+      };
+
+      let savedRecord: unknown;
+      if (editingId) {
+        const { data, error } = await supabase
+          .from(BOOKINGS_TABLE)
+          .update(bookingData)
+          .eq('id', editingId)
+          .eq('user_id', userId)
+          .select(BOOKING_COLUMNS)
+          .maybeSingle();
+
+        if (error) {
+          throw error;
+        }
+        savedRecord = data;
+      } else {
+        const { data, error } = await supabase
+          .from(BOOKINGS_TABLE)
+          .insert({ ...bookingData, observacoes: '' })
+          .select(BOOKING_COLUMNS)
+          .single();
+
+        if (error) {
+          throw error;
+        }
+        savedRecord = data;
+      }
+
+      if (this.currentUserId !== userId) {
+        return;
+      }
+      if (!savedRecord) {
+        throw new Error('A reserva não foi encontrada ou não pertence à sua conta.');
+      }
+
+      const savedBooking = this.mapBooking(savedRecord);
+      this.bookings = [
+        ...this.bookings.filter((booking) => booking.id !== savedBooking.id),
+        savedBooking,
+      ];
+
+      const [year, month] = date.split('-').map(Number);
+      this.year = year;
+      this.month = month - 1;
+      this.resetForm();
+      this.noticeType = 'success';
+      this.notice = editingId
+        ? 'Reserva atualizada com sucesso.'
+        : 'Reserva salva com sucesso.';
+    } catch (error: unknown) {
+      this.showNotice(
+        this.getBookingErrorMessage(error, 'Não foi possível salvar a reserva no Supabase.'),
+      );
+    } finally {
+      if (this.currentUserId === userId) {
+        this.bookingLoading.set(false);
+        this.bookingLoadingMessage.set('');
+      }
     }
-
-    this.bookings = updatedBookings;
-    const [year, month] = date.split('-').map(Number);
-    this.year = year;
-    this.month = month - 1;
-    this.resetForm();
-    this.noticeType = 'success';
-    this.notice = 'Reserva salva com sucesso.';
   }
 
-  deleteBooking(): void {
-    if (!this.editingDate || !window.confirm('Excluir esta reserva?')) {
+  async deleteBooking(): Promise<void> {
+    if (this.bookingLoading()) {
       return;
     }
 
-    const updatedBookings = this.bookings.filter(
-      (booking) => booking.date !== this.editingDate,
-    );
-
-    if (!this.persistBookings(updatedBookings)) {
-      this.showNotice('Não foi possível excluir a reserva neste navegador.');
+    const bookingId = this.editingId;
+    const userId = this.currentUserId;
+    if (!bookingId || !userId || !window.confirm('Excluir esta reserva?')) {
       return;
     }
 
-    this.bookings = updatedBookings;
-    this.resetForm();
+    this.bookingLoading.set(true);
+    this.bookingLoadingMessage.set('Excluindo reserva...');
+    this.clearNotice();
+
+    try {
+      if ((await this.getAuthenticatedUserId()) !== userId || this.currentUserId !== userId) {
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from(BOOKINGS_TABLE)
+        .delete()
+        .eq('id', bookingId)
+        .eq('user_id', userId)
+        .select('id')
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+      if (!data) {
+        throw new Error('A reserva não foi encontrada ou não pertence à sua conta.');
+      }
+      if (this.currentUserId !== userId) {
+        return;
+      }
+
+      this.bookings = this.bookings.filter((booking) => booking.id !== bookingId);
+      this.resetForm();
+      this.noticeType = 'success';
+      this.notice = 'Reserva excluída com sucesso.';
+    } catch (error: unknown) {
+      this.showNotice(
+        this.getBookingErrorMessage(error, 'Não foi possível excluir a reserva no Supabase.'),
+      );
+    } finally {
+      if (this.currentUserId === userId) {
+        this.bookingLoading.set(false);
+        this.bookingLoadingMessage.set('');
+      }
+    }
   }
 
   statusLabel(booking: Booking): string {
@@ -239,42 +454,227 @@ export class App {
     return booking.payment === 50 ? '50% pago' : 'Não pago';
   }
 
-  private loadBookings(): Booking[] {
+  private async restoreSession(): Promise<void> {
     try {
-      const saved = localStorage.getItem(this.storageKey);
-      const data: unknown = saved ? JSON.parse(saved) : [];
-      return Array.isArray(data)
-        ? data.filter((item: unknown): item is Booking => this.isBooking(item))
-        : [];
-    } catch {
-      return [];
+      const { data, error } = await supabase.auth.getSession();
+      if (error) {
+        throw error;
+      }
+
+      this.handleAuthSession(data.session);
+    } catch (error: unknown) {
+      this.authError.set(
+        this.getErrorMessage(error, 'Não foi possível verificar sua sessão. Tente novamente.'),
+      );
+    } finally {
+      this.authLoading.set(false);
+      this.authLoadingMessage.set('');
+      this.sessionReady.set(true);
     }
   }
 
-  private isBooking(value: unknown): value is Booking {
-    if (typeof value !== 'object' || value === null) {
-      return false;
+  private handleAuthSession(session: { user: { id: string } } | null): void {
+    if (!session) {
+      this.currentUserId = null;
+      this.bookingLoadVersion += 1;
+      this.isAuthenticated.set(false);
+      this.bookings = [];
+      this.bookingLoading.set(false);
+      this.bookingLoadingMessage.set('');
+      this.resetForm();
+      return;
     }
 
-    const booking = value as Record<string, unknown>;
-    return (
-      typeof booking['date'] === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(booking['date']) &&
-      typeof booking['name'] === 'string' &&
-      typeof booking['phone'] === 'string' &&
-      typeof booking['value'] === 'number' &&
-      Number.isFinite(booking['value']) &&
-      (booking['payment'] === 0 || booking['payment'] === 50 || booking['payment'] === 100)
-    );
+    const userId = session.user.id;
+    this.isAuthenticated.set(true);
+    if (this.currentUserId === userId) {
+      return;
+    }
+
+    this.currentUserId = userId;
+    this.bookingLoadVersion += 1;
+    this.bookings = [];
+    this.resetForm();
+    this.bookingLoading.set(true);
+    this.bookingLoadingMessage.set('Carregando reservas...');
+    queueMicrotask(() => {
+      if (this.currentUserId === userId) {
+        void this.loadBookingsForUser(userId);
+      }
+    });
   }
 
-  private persistBookings(bookings: Booking[]): boolean {
+  private async loadBookingsForUser(userId: string): Promise<void> {
+    const requestVersion = ++this.bookingLoadVersion;
+    this.bookingLoading.set(true);
+    this.bookingLoadingMessage.set('Carregando reservas...');
+
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify(bookings));
-      return true;
-    } catch {
+      if ((await this.getAuthenticatedUserId()) !== userId || this.currentUserId !== userId) {
+        return;
+      }
+
+      const records: unknown[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from(BOOKINGS_TABLE)
+          .select(BOOKING_COLUMNS)
+          .eq('user_id', userId)
+          .order('data_locacao', { ascending: true })
+          .range(offset, offset + pageSize - 1);
+
+        if (error) {
+          throw error;
+        }
+        if (requestVersion !== this.bookingLoadVersion || this.currentUserId !== userId) {
+          return;
+        }
+
+        const page = data ?? [];
+        records.push(...page);
+        if (page.length < pageSize) {
+          break;
+        }
+      }
+
+      const loadedBookings = records.map((record) => this.mapBooking(record));
+      const seenDates = new Set<string>();
+      for (const booking of loadedBookings) {
+        if (seenDates.has(booking.date)) {
+          throw new Error(
+            `Há mais de uma reserva para ${this.formatDisplayDate(booking.date)}. Resolva o conflito no Supabase antes de continuar.`,
+          );
+        }
+        seenDates.add(booking.date);
+      }
+
+      this.bookings = loadedBookings;
+    } catch (error: unknown) {
+      if (requestVersion === this.bookingLoadVersion && this.currentUserId === userId) {
+        this.bookings = [];
+        this.showNotice(
+          this.getBookingErrorMessage(error, 'Não foi possível carregar as reservas do Supabase.'),
+        );
+      }
+    } finally {
+      if (requestVersion === this.bookingLoadVersion) {
+        this.bookingLoading.set(false);
+        this.bookingLoadingMessage.set('');
+      }
+    }
+  }
+
+  private async getAuthenticatedUserId(): Promise<string> {
+    const { data, error } = await supabase.auth.getUser();
+    if (error) {
+      throw error;
+    }
+    if (!data.user) {
+      throw new Error('Sua sessão expirou. Entre novamente para continuar.');
+    }
+    return data.user.id;
+  }
+
+  private mapBooking(record: unknown): Booking {
+    if (typeof record !== 'object' || record === null) {
+      throw new Error('O Supabase retornou uma reserva inválida.');
+    }
+
+    const row = record as Record<string, unknown>;
+    const id = row['id'];
+    const userId = row['user_id'];
+    const date = row['data_locacao'];
+    const name = row['morador'];
+    const phone = row['telefone'];
+    const rawValue = row['valor_total'];
+    const rawReceived = row['valor_recebido'];
+
+    if (
+      typeof id !== 'string' ||
+      typeof userId !== 'string' ||
+      userId !== this.currentUserId ||
+      typeof date !== 'string' ||
+      typeof name !== 'string' ||
+      (typeof phone !== 'string' && phone !== null) ||
+      (typeof rawValue !== 'number' && typeof rawValue !== 'string') ||
+      (typeof rawReceived !== 'number' && typeof rawReceived !== 'string')
+    ) {
+      throw new Error('O Supabase retornou campos inválidos para uma reserva.');
+    }
+
+    const value = Number(rawValue);
+    const received = Number(rawReceived);
+    if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(received)) {
+      throw new Error(`A reserva de ${this.formatDisplayDate(date)} possui valores inválidos.`);
+    }
+
+    const payment = this.paymentFromReceivedAmount(value, received);
+    if (payment === null) {
+      throw new Error(
+        `A reserva de ${this.formatDisplayDate(date)} tem valor recebido incompatível com 0%, 50% ou 100%. Corrija o registro no Supabase; o valor não foi arredondado.`,
+      );
+    }
+
+    return {
+      id,
+      date,
+      name,
+      phone: phone ?? '',
+      value,
+      payment,
+    };
+  }
+
+  private paymentFromReceivedAmount(value: number, received: number): PaymentPercentage | null {
+    if (received === 0) {
+      return 0;
+    }
+    if (received === value / 2) {
+      return 50;
+    }
+    if (received === value) {
+      return 100;
+    }
+    return null;
+  }
+
+  private receivedAmount(value: number, payment: PaymentPercentage): number {
+    switch (payment) {
+      case 0:
+        return 0;
+      case 50:
+        return value / 2;
+      case 100:
+        return value;
+    }
+  }
+
+  private getBookingErrorMessage(error: unknown, fallback: string): string {
+    if (this.isConflictError(error)) {
+      return 'Este dia já está reservado. Selecione outra data.';
+    }
+    return this.getErrorMessage(error, fallback);
+  }
+
+  private isConflictError(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null || !('code' in error)) {
       return false;
     }
+    return error.code === '23505' || error.code === '23P01';
+  }
+
+  private getErrorMessage(error: unknown, fallback: string): string {
+    if (error instanceof Error && error.message.trim()) {
+      return error.message;
+    }
+    if (typeof error === 'object' && error !== null && 'message' in error) {
+      const message = error.message;
+      if (typeof message === 'string' && message.trim()) {
+        return message;
+      }
+    }
+    return fallback;
   }
 
   private showNotice(message: string): void {
