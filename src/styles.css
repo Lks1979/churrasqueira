@@ -22,3 +22,104 @@ app-root,
 .panel {
   max-width: 100%;
 }
+
+.summary-row .summary-label {
+  display: none;
+}
+
+.item-payment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.item-payment p {
+  min-width: 0;
+  margin: 0;
+  padding: 9px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.item-payment p:first-child {
+  grid-column: 1 / -1;
+}
+
+.item-payment span {
+  display: block;
+  margin-bottom: 4px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.item-payment strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+@media (max-width: 760px) {
+  .summary-panel .summary-table {
+    overflow: visible;
+  }
+
+  .summary-panel .summary-table-head {
+    display: none;
+  }
+
+  .summary-table .summary-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-width: 0;
+    gap: 10px 12px;
+    padding: 12px;
+  }
+
+  .summary-row > .summary-date {
+    grid-column: 1;
+    order: 1;
+  }
+
+  .summary-row > .summary-payment {
+    grid-column: 2;
+    justify-self: end;
+    order: 2;
+    text-align: right;
+  }
+
+  .summary-row > .summary-name {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+
+  .summary-row > .summary-total {
+    grid-column: 1 / -1;
+    order: 4;
+  }
+
+  .summary-row > .received {
+    grid-column: 1;
+    order: 5;
+  }
+
+  .summary-row > .pending {
+    grid-column: 2;
+    order: 6;
+  }
+
+  .summary-row .summary-label {
+    display: block;
+    margin: 0 0 3px;
+    color: #667085;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .summary-row .pill {
+    margin-top: 1px;
+  }
+
+  .item-payment strong {
+    font-size: 13px;
+  }
+}

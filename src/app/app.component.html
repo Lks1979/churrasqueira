@@ -135,17 +135,31 @@
         </div>
         @for (booking of allBookings; track booking.date) {
           <button type="button" class="summary-row" role="row" (click)="editBooking(booking)" [disabled]="bookingLoading()">
-            <span role="cell" class="summary-date">{{ formatDisplayDate(booking.date) }}</span>
+            <span role="cell" class="summary-date">
+              <small class="summary-label">Data</small>
+              {{ formatDisplayDate(booking.date) }}
+            </span>
             <span role="cell" class="summary-name">
+              <small class="summary-label">Morador</small>
               <strong>{{ booking.name }}</strong>
               @if (booking.phone) {
                 <small>{{ booking.phone }}</small>
               }
             </span>
-            <span role="cell">{{ formatMoney(booking.value) }}</span>
-            <span role="cell" class="received">{{ formatMoney((booking.value * booking.payment) / 100) }}</span>
-            <span role="cell" class="pending">{{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}</span>
-            <span role="cell">
+            <span role="cell" class="summary-total">
+              <small class="summary-label">Valor total</small>
+              <strong>{{ formatMoney(booking.value) }}</strong>
+            </span>
+            <span role="cell" class="received">
+              <small class="summary-label">Recebido</small>
+              <strong>{{ formatMoney((booking.value * booking.payment) / 100) }}</strong>
+            </span>
+            <span role="cell" class="pending">
+              <small class="summary-label">Pendente</small>
+              <strong>{{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}</strong>
+            </span>
+            <span role="cell" class="summary-payment">
+              <small class="summary-label">Pagamento</small>
               <span
                 class="pill"
                 [class.paid]="booking.payment === 100"
@@ -225,10 +239,20 @@
                 {{ statusLabel(booking) }}
               </span>
             </div>
-            <p class="muted">
-              Total: {{ formatMoney(booking.value) }} · Pendente:
-              {{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}
-            </p>
+            <div class="item-payment">
+              <p>
+                <span>Total da locação</span>
+                <strong>{{ formatMoney(booking.value) }}</strong>
+              </p>
+              <p class="received">
+                <span>Recebido</span>
+                <strong>{{ formatMoney((booking.value * booking.payment) / 100) }}</strong>
+              </p>
+              <p class="pending">
+                <span>Pendente</span>
+                <strong>{{ formatMoney((booking.value * (100 - booking.payment)) / 100) }}</strong>
+              </p>
+            </div>
             <button type="button" class="edit-button" (click)="selectDate(+booking.date.slice(-2))" [disabled]="bookingLoading()">
               Editar
             </button>
